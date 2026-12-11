@@ -26,7 +26,7 @@ const INITIAL_BOOT_STATE: HeroBootProgress = {
   progress: 0,
   phase: 'INITIALIZING SYSTEM',
   bootSettled: 0,
-  bootTotal: 13,
+  bootTotal: 44,
   loadedFrames: 0,
   failedFrames: 0,
   totalFrames: TOTAL_FRAMES,

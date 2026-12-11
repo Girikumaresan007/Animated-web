@@ -2,16 +2,23 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import { soundEngine } from './SoundEngine';
 import type { HeroBootProgress, LoadingPhase } from '../types/loading';
+import {
+  buildPriorityKeyframes,
+  drawCanvasFrameWithFallback,
+  getOptimalConcurrency,
+  installScrollActivityTracker,
+  markHeroSequenceComplete,
+  runSlidingFramePool,
+  setImageFetchPriority,
+} from '../utils/frameLoader';
 
 const TOTAL_FRAMES = 167;
 const FRAME_PREFIX = '/lansing page images/ezgif-frame-';
 const FRAME_EXT = '.webp';
-const PRIORITY_KEYFRAMES = [0, 1, 2, 3, 4, 5, 10, 20, 40, 80, 120, 166];
-const PRIORITY_WAVE_GROUPS: number[][] = [
-  [1, 2, 3, 4],
-  [5, 10, 20, 40],
-  [80, 120, 166],
-];
+// Contiguous 0..9 start + evenly spaced 5-frame coverage across all 167 frames (43 keyframes)
+const PRIORITY_KEYFRAMES = buildPriorityKeyframes(TOTAL_FRAMES, 10, 5);
+const PRIORITY_2_FRAMES = PRIORITY_KEYFRAMES.slice(1);
+const PRIORITY_KEYFRAME_SET = new Set(PRIORITY_KEYFRAMES);
 const FRAME_TIMEOUT_MS = 10000;
 const FONT_TIMEOUT_MS = 2500;
 
@@ -125,55 +132,14 @@ export const CinematicHero: React.FC<CinematicHeroProps> = ({
     return `${FRAME_PREFIX}${num}${FRAME_EXT}`;
   };
 
-  // Declared before drawFrame so callbacks observe initialized reference cleanly
-  const renderImageToCanvas = (
-    canvas: HTMLCanvasElement,
-    ctx: CanvasRenderingContext2D,
-    img: HTMLImageElement
-  ) => {
-    const targetW = img.naturalWidth || 1280;
-    const targetH = img.naturalHeight || 720;
-
-    if (canvas.width !== targetW || canvas.height !== targetH) {
-      canvas.width = targetW;
-      canvas.height = targetH;
-    }
-
-    ctx.drawImage(img, 0, 0, targetW, targetH);
-  };
-
   // Draw current frame to canvas with nearest valid neighbor fallback
   const drawFrame = useCallback((frameIndex: number) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx) return;
-
-    const img = imagesRef.current[frameIndex];
-    if (!img || !img.complete || img.naturalWidth === 0) {
-      let fallbackImg: HTMLImageElement | null = null;
-      for (let offset = 1; offset < TOTAL_FRAMES; offset++) {
-        const prevImg = frameIndex - offset >= 0 ? imagesRef.current[frameIndex - offset] : null;
-        if (prevImg && prevImg.complete && prevImg.naturalWidth > 0) {
-          fallbackImg = prevImg;
-          break;
-        }
-        const nextImg = frameIndex + offset < TOTAL_FRAMES ? imagesRef.current[frameIndex + offset] : null;
-        if (nextImg && nextImg.complete && nextImg.naturalWidth > 0) {
-          fallbackImg = nextImg;
-          break;
-        }
-      }
-      if (!fallbackImg) return;
-      renderImageToCanvas(canvas, ctx, fallbackImg);
-      return;
-    }
-
-    renderImageToCanvas(canvas, ctx, img);
+    drawCanvasFrameWithFallback(canvasRef.current, imagesRef.current, frameIndex, 1280, 720);
   }, []);
 
-  // Priority 1 -> Priority 2 -> Priority 3 loader with single source of truth & deduplication
+  // Priority 1 -> Priority 2 -> Priority 3 sliding-window loader with single source of truth & deduplication
   useEffect(() => {
+    installScrollActivityTracker();
     let isCancelled = false;
     let fontsSettled = false;
     let initialReady = settledStatusRef.current[0] !== 'pending';
@@ -222,10 +188,9 @@ export const CinematicHero: React.FC<CinematicHeroProps> = ({
         loadBarWrapRef.current.style.display = 'none';
       }
 
-      // Boot progress weights Priority 1+2 milestones cleanly without stalling or going backwards
+      // Boot progress weights Priority 1+2 dense keyframes cleanly without stalling or going backwards
       let priority2Settled = 0;
-      const priority2List = PRIORITY_KEYFRAMES.slice(1); // 11 nearby + key scrub frames
-      for (const idx of priority2List) {
+      for (const idx of PRIORITY_2_FRAMES) {
         if (settledStatusRef.current[idx] !== 'pending') {
           priority2Settled++;
         }
@@ -242,15 +207,17 @@ export const CinematicHero: React.FC<CinematicHeroProps> = ({
         pct = 100;
         phase = 'EXPERIENCE READY';
       } else {
-        // 0..8% fonts | 8..34% initial hero anchor frame 001 | 34..92% priority keyframes | 92..100% paint commit
+        // 0..8% fonts | 8..28% initial hero anchor frame 001 | 28..96% 53 priority keyframes | 96..100% commit
         const fontWeight = fontsSettled ? 8 : 2;
-        const frame0Weight = frame0Settled ? 26 : 0;
-        const p2Weight = Math.round((priority2Settled / priority2List.length) * 58);
+        const frame0Weight = frame0Settled ? 20 : 0;
+        const p2Weight = Math.round(
+          (priority2Settled / Math.max(1, PRIORITY_2_FRAMES.length)) * 68
+        );
         pct = Math.min(96, fontWeight + frame0Weight + p2Weight);
 
         if (!frame0Settled) {
           phase = fontsSettled ? 'LOADING HERO FRAMES' : 'INITIALIZING SYSTEM';
-        } else if (priority2Settled < priority2List.length) {
+        } else if (priority2Settled < PRIORITY_2_FRAMES.length) {
           phase = 'DECODING VISUAL ASSETS';
         } else {
           phase = 'PREPARING EXPERIENCE';
@@ -304,6 +271,9 @@ export const CinematicHero: React.FC<CinematicHeroProps> = ({
             if (ok && !isCancelled) {
               drawFrame(0);
             }
+          } else if (ok && !isCancelled && Math.abs(index - Math.round(currentFrameRef.current)) <= 1) {
+            // Upgrade stationary playhead immediately once exact frame completes
+            drawFrame(Math.round(currentFrameRef.current));
           }
 
           emitTelemetry();
@@ -324,6 +294,7 @@ export const CinematicHero: React.FC<CinematicHeroProps> = ({
         };
 
         img.onerror = () => finish(false);
+        setImageFetchPriority(img, PRIORITY_KEYFRAME_SET.has(index) ? 'high' : 'auto');
         img.src = getFrameUrl(index);
 
         if (img.complete && img.naturalWidth > 0) {
@@ -344,43 +315,43 @@ export const CinematicHero: React.FC<CinematicHeroProps> = ({
 
     const runPriorityPipeline = async () => {
       emitTelemetry();
+      const concurrency = getOptimalConcurrency('hero');
 
       // Priority 1: Critical fonts + first Hero anchor frame (001) decoded & painted
       await Promise.all([waitForFonts().then(emitTelemetry), loadImage(0)]);
       if (isCancelled) return;
       drawFrame(0);
 
-      // Priority 2: Controlled keyframe waves for instant initial scrub readiness
-      for (const wave of PRIORITY_WAVE_GROUPS) {
-        if (isCancelled) break;
-        await Promise.all(wave.map(loadImage));
-      }
+      // Priority 2: Parallel HTTP/2 sliding pool across dense keyframes (0..14 contiguous + every 4th to 166)
+      await runSlidingFramePool(PRIORITY_2_FRAMES, concurrency, loadImage, {
+        isCancelled: () => isCancelled,
+        isAlreadySettled: (i) => settledStatusRef.current[i] !== 'pending',
+      });
       if (isCancelled) return;
 
-      // Confirm at least one compositor frame after anchor draw before signaling 100% READY
+      // Confirm one compositor frame after keyframe readiness before releasing Hero
       await new Promise<void>((r) => requestAnimationFrame(() => r()));
       if (isCancelled) return;
       experienceCommitted = true;
       emitTelemetry();
 
-      // Priority 3: Background stream remaining frames nearest to current scroll position
-      const BATCH_SIZE = 3;
-      while (!isCancelled) {
-        const anchorFrame = Math.round(targetFrameRef.current);
-        const pending: number[] = [];
-        for (let i = 0; i < TOTAL_FRAMES; i++) {
-          if (settledStatusRef.current[i] === 'pending') {
-            pending.push(i);
-          }
+      // Priority 3: Immediately fill remaining 113 intermediate frames via continuous worker pool
+      // Prioritizes frames nearest current scroll position & yields briefly mid-scroll to prevent jank
+      const remaining: number[] = [];
+      for (let i = 0; i < TOTAL_FRAMES; i++) {
+        if (settledStatusRef.current[i] === 'pending') {
+          remaining.push(i);
         }
-        if (pending.length === 0) break;
+      }
+      await runSlidingFramePool(remaining, concurrency, loadImage, {
+        getTargetIndex: () => Math.round(targetFrameRef.current),
+        isCancelled: () => isCancelled,
+        isAlreadySettled: (i) => settledStatusRef.current[i] !== 'pending',
+        respectScrollPacing: true,
+      });
 
-        pending.sort((a, b) => Math.abs(a - anchorFrame) - Math.abs(b - anchorFrame));
-        const chunk = pending.slice(0, BATCH_SIZE);
-        await Promise.all(chunk.map(loadImage));
-        if (!isCancelled) {
-          await new Promise((r) => setTimeout(r, 28));
-        }
+      if (!isCancelled) {
+        markHeroSequenceComplete();
       }
     };
 
@@ -552,19 +523,19 @@ export const CinematicHero: React.FC<CinematicHeroProps> = ({
         />
         <div className="studio-lines-overlay" />
 
-        {/* Cinematic Canvas with smooth atmospheric camera reveal (1:1 native 1280x720 blit, GPU cover scale) */}
+        {/* Cinematic Canvas with smooth GPU opacity & scale reveal (avoids continuous canvas blur shader pass) */}
         <motion.canvas
           ref={canvasRef}
           className="hero-canvas-media"
           width={1280}
           height={720}
-          initial={{ opacity: 0, scale: 1.035, filter: 'brightness(0.65) blur(6px)' }}
+          initial={{ opacity: 0, scale: 1.035 }}
           animate={
             isPreloaderDismissed
-              ? { opacity: 1, scale: 1, filter: 'brightness(1) blur(0px)' }
-              : { opacity: 0, scale: 1.035, filter: 'brightness(0.65) blur(6px)' }
+              ? { opacity: 1, scale: 1 }
+              : { opacity: 0, scale: 1.035 }
           }
-          transition={{ duration: 1.35, ease: [0.16, 1, 0.3, 1] }}
+          transition={{ duration: 1.15, ease: [0.16, 1, 0.3, 1] }}
           style={{
             position: 'absolute',
             inset: 0,
@@ -619,17 +590,17 @@ export const CinematicHero: React.FC<CinematicHeroProps> = ({
 
         {/* Rotated Vertical Labels (Signature VANTA element with Framer Motion) */}
         <motion.div
-          initial={{ opacity: 0, filter: 'blur(6px)' }}
-          animate={isPreloaderDismissed ? { opacity: 0.55, filter: 'blur(0px)' } : { opacity: 0, filter: 'blur(6px)' }}
-          transition={{ duration: 1.25, delay: 0.85, ease: [0.16, 1, 0.3, 1] }}
+          initial={{ opacity: 0 }}
+          animate={isPreloaderDismissed ? { opacity: 0.55 } : { opacity: 0 }}
+          transition={{ duration: 1.05, delay: 0.65, ease: [0.16, 1, 0.3, 1] }}
           className="vertical-label-left"
         >
           YAMAHA MOTORWERKE — EST. 1955 / DARK SIDE 2026
         </motion.div>
         <motion.div
-          initial={{ opacity: 0, filter: 'blur(6px)' }}
-          animate={isPreloaderDismissed ? { opacity: 0.55, filter: 'blur(0px)' } : { opacity: 0, filter: 'blur(6px)' }}
-          transition={{ duration: 1.25, delay: 0.95, ease: [0.16, 1, 0.3, 1] }}
+          initial={{ opacity: 0 }}
+          animate={isPreloaderDismissed ? { opacity: 0.55 } : { opacity: 0 }}
+          transition={{ duration: 1.05, delay: 0.75, ease: [0.16, 1, 0.3, 1] }}
           className="vertical-label-right"
         >
           {isFullyRevealed ? 'UNVEIL COMPLETE // 100%' : 'PURE STREET DNA // 155CC VVA'}
@@ -641,13 +612,13 @@ export const CinematicHero: React.FC<CinematicHeroProps> = ({
 
         {/* Top HUD Row with Framer Motion Stagger */}
         <motion.div
-          initial={{ opacity: 0, y: -25, filter: 'blur(8px)' }}
+          initial={{ opacity: 0, y: -20 }}
           animate={
             isPreloaderDismissed
-              ? { opacity: 1, y: 0, filter: 'blur(0px)' }
-              : { opacity: 0, y: -25, filter: 'blur(8px)' }
+              ? { opacity: 1, y: 0 }
+              : { opacity: 0, y: -20 }
           }
-          transition={{ duration: 1.15, delay: 0.55, ease: [0.16, 1, 0.3, 1] }}
+          transition={{ duration: 1.0, delay: 0.45, ease: [0.16, 1, 0.3, 1] }}
           className="hero-top-hud"
           style={{
             position: 'relative',
@@ -749,13 +720,13 @@ export const CinematicHero: React.FC<CinematicHeroProps> = ({
         >
           {/* Subtitle tag with pulsing dot */}
           <motion.div
-            initial={{ opacity: 0, x: -25, filter: 'blur(6px)' }}
+            initial={{ opacity: 0, x: -20 }}
             animate={
               isPreloaderDismissed
-                ? { opacity: 1, x: 0, filter: 'blur(0px)' }
-                : { opacity: 0, x: -25, filter: 'blur(6px)' }
+                ? { opacity: 1, x: 0 }
+                : { opacity: 0, x: -20 }
             }
-            transition={{ duration: 1.0, delay: 0.22, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.9, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -778,7 +749,7 @@ export const CinematicHero: React.FC<CinematicHeroProps> = ({
             </span>
           </motion.div>
 
-          {/* Primary Giant Headline: "RAISE the INSTINCT" with Masked Clip Reveal & Optical Blur */}
+          {/* Primary Giant Headline: "RAISE the INSTINCT" with Masked Clip Reveal */}
           <div
             style={{
               lineHeight: 0.85,
@@ -792,15 +763,15 @@ export const CinematicHero: React.FC<CinematicHeroProps> = ({
             <div style={{ overflow: 'hidden', paddingBottom: '0.06em' }}>
               <motion.h1
                 className="hero-title-word"
-                initial={{ y: '105%', opacity: 0, filter: 'blur(12px)' }}
+                initial={{ y: '105%', opacity: 0 }}
                 animate={
                   isPreloaderDismissed
-                    ? { y: '0%', opacity: 1, filter: 'blur(0px)' }
-                    : { y: '105%', opacity: 0, filter: 'blur(12px)' }
+                    ? { y: '0%', opacity: 1 }
+                    : { y: '105%', opacity: 0 }
                 }
                 transition={{
-                  duration: 1.25,
-                  delay: 0.32,
+                  duration: 1.1,
+                  delay: 0.25,
                   ease: [0.16, 1, 0.3, 1],
                 }}
                 style={{
@@ -811,7 +782,7 @@ export const CinematicHero: React.FC<CinematicHeroProps> = ({
                   letterSpacing: '0.02em',
                   textShadow: '0 4px 40px rgba(0, 0, 0, 0.8)',
                   display: 'block',
-                  willChange: 'transform, opacity, filter',
+                  willChange: 'transform, opacity',
                 }}
               >
                 RAISE
@@ -821,15 +792,15 @@ export const CinematicHero: React.FC<CinematicHeroProps> = ({
             {/* Mask Container Line 2 */}
             <div style={{ overflow: 'hidden', paddingBottom: '0.06em' }}>
               <motion.div
-                initial={{ y: '105%', opacity: 0, filter: 'blur(12px)' }}
+                initial={{ y: '105%', opacity: 0 }}
                 animate={
                   isPreloaderDismissed
-                    ? { y: '0%', opacity: 1, filter: 'blur(0px)' }
-                    : { y: '105%', opacity: 0, filter: 'blur(12px)' }
+                    ? { y: '0%', opacity: 1 }
+                    : { y: '105%', opacity: 0 }
                 }
                 transition={{
-                  duration: 1.35,
-                  delay: 0.48,
+                  duration: 1.2,
+                  delay: 0.4,
                   ease: [0.16, 1, 0.3, 1],
                 }}
                 style={{
@@ -837,7 +808,7 @@ export const CinematicHero: React.FC<CinematicHeroProps> = ({
                   alignItems: 'baseline',
                   gap: 'clamp(0.5rem, 2vw, 1.8rem)',
                   flexWrap: 'nowrap',
-                  willChange: 'transform, opacity, filter',
+                  willChange: 'transform, opacity',
                 }}
               >
                 <span
@@ -900,13 +871,13 @@ export const CinematicHero: React.FC<CinematicHeroProps> = ({
 
         {/* Bottom HUD Bar with Framer Motion entrance */}
         <motion.div
-          initial={{ opacity: 0, y: 30, filter: 'blur(8px)' }}
+          initial={{ opacity: 0, y: 24 }}
           animate={
             isPreloaderDismissed
-              ? { opacity: 1, y: 0, filter: 'blur(0px)' }
-              : { opacity: 0, y: 30, filter: 'blur(8px)' }
+              ? { opacity: 1, y: 0 }
+              : { opacity: 0, y: 24 }
           }
-          transition={{ duration: 1.2, delay: 0.72, ease: [0.16, 1, 0.3, 1] }}
+          transition={{ duration: 1.0, delay: 0.55, ease: [0.16, 1, 0.3, 1] }}
           className="hero-bottom-hud"
           style={{
             position: 'relative',

@@ -1,5 +1,15 @@
 import React, { useEffect, useRef } from 'react';
 import { soundEngine } from './SoundEngine';
+import {
+  buildPriorityKeyframes,
+  drawCanvasFrameWithFallback,
+  getOptimalConcurrency,
+  isSaveDataEnabled,
+  markGenesisSequenceComplete,
+  onHeroSequenceComplete,
+  runSlidingFramePool,
+  setImageFetchPriority,
+} from '../utils/frameLoader';
 
 // Exact 69 extracted gif frames from public/race/
 const RACE_FRAMES: string[] = [
@@ -149,28 +159,12 @@ export const GenesisRaceExperience: React.FC = () => {
   const lastScrollYRef = useRef<number>(0);
   const inFlightRef = useRef<Map<number, Promise<HTMLImageElement | null>>>(new Map());
 
-  // Draw frame 1:1 into native 800x450 canvas; GPU handles cover scaling via CSS object-fit
+  // Draw frame 1:1 into native 800x450 canvas with nearest-frame neighbor fallback
   const drawFrame = (frameIndex: number) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx) return;
-
-    const img = imagesRef.current[frameIndex];
-    if (!img || !img.complete || img.naturalWidth === 0) return;
-
-    const targetW = img.naturalWidth || 800;
-    const targetH = img.naturalHeight || 450;
-
-    if (canvas.width !== targetW || canvas.height !== targetH) {
-      canvas.width = targetW;
-      canvas.height = targetH;
-    }
-
-    ctx.drawImage(img, 0, 0, targetW, targetH);
+    drawCanvasFrameWithFallback(canvasRef.current, imagesRef.current, frameIndex, 800, 450);
   };
 
-  // Lazy progressive sequence preload (loads key frames right before approaching section)
+  // Coordinated progressive preload: starts when Hero completes (desktop/fast net) or on section approach
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -178,7 +172,10 @@ export const GenesisRaceExperience: React.FC = () => {
     let isCancelled = false;
     let hasStartedFullPreload = false;
 
-    const loadImage = (index: number): Promise<HTMLImageElement | null> => {
+    const loadImage = (
+      index: number,
+      priority: 'high' | 'low' | 'auto' = 'auto'
+    ): Promise<HTMLImageElement | null> => {
       if (index < 0 || index >= TOTAL_RACE_FRAMES) return Promise.resolve(null);
       if (imagesRef.current[index]) return Promise.resolve(imagesRef.current[index]);
       const existing = inFlightRef.current.get(index);
@@ -187,6 +184,7 @@ export const GenesisRaceExperience: React.FC = () => {
       const promise = new Promise<HTMLImageElement | null>((resolve) => {
         const img = new Image();
         img.decoding = 'async';
+        setImageFetchPriority(img, priority);
         let settled = false;
 
         const done = (result: HTMLImageElement | null) => {
@@ -205,8 +203,8 @@ export const GenesisRaceExperience: React.FC = () => {
           const finalize = () => {
             if (!isCancelled) {
               imagesRef.current[index] = img;
-              if (index === 0) {
-                drawFrame(0);
+              if (index === 0 || Math.abs(index - Math.round(currentFrameRef.current)) <= 1) {
+                drawFrame(Math.round(currentFrameRef.current));
               }
             }
             done(img);
@@ -229,27 +227,49 @@ export const GenesisRaceExperience: React.FC = () => {
       if (hasStartedFullPreload) return;
       hasStartedFullPreload = true;
 
-      const keyIndices = [5, 10, 15, 20, 25, 35, 40, 45, 50, 55, 60, 68];
-      await Promise.all(keyIndices.map(loadImage));
+      // Priority card frames first alongside dense keyframe skeleton
+      await Promise.all([loadImage(0, 'high'), loadImage(6, 'high'), loadImage(30, 'high'), loadImage(64, 'high')]);
+
+      const concurrency = getOptimalConcurrency('background');
+      const keyIndices = buildPriorityKeyframes(TOTAL_RACE_FRAMES, 10, 3);
+      await runSlidingFramePool(
+        keyIndices,
+        concurrency,
+        (idx) => loadImage(idx, 'high'),
+        {
+          isCancelled: () => isCancelled,
+          isAlreadySettled: (idx) => Boolean(imagesRef.current[idx]),
+          respectScrollPacing: true,
+        }
+      );
 
       const remaining: number[] = [];
       for (let i = 0; i < TOTAL_RACE_FRAMES; i++) {
         if (!imagesRef.current[i]) remaining.push(i);
       }
 
-      for (let i = 0; i < remaining.length; i += 3) {
-        if (isCancelled) break;
-        const batch = remaining.slice(i, i + 3);
-        await Promise.all(batch.map(loadImage));
-        if (!isCancelled) {
-          await new Promise((r) => setTimeout(r, 24));
+      await runSlidingFramePool(
+        remaining,
+        concurrency,
+        (idx) => loadImage(idx, 'auto'),
+        {
+          getTargetIndex: () => Math.round(targetFrameRef.current),
+          isCancelled: () => isCancelled,
+          isAlreadySettled: (idx) => Boolean(imagesRef.current[idx]),
+          respectScrollPacing: true,
         }
+      );
+
+      if (!isCancelled) {
+        markGenesisSequenceComplete();
       }
     };
 
-    // Load initial anchor + 3 card images immediately
-    loadImage(0);
-    Promise.all([loadImage(6), loadImage(30), loadImage(64)]);
+    const unsubHero = !isSaveDataEnabled()
+      ? onHeroSequenceComplete(() => {
+          if (!isCancelled) loadRestOfSequence();
+        })
+      : () => {};
 
     const preloadObs = new IntersectionObserver(
       ([entry]) => {
@@ -258,12 +278,13 @@ export const GenesisRaceExperience: React.FC = () => {
           preloadObs.disconnect();
         }
       },
-      { rootMargin: '1500px 0px' }
+      { rootMargin: '2200px 0px' }
     );
     preloadObs.observe(container);
 
     return () => {
       isCancelled = true;
+      unsubHero();
       preloadObs.disconnect();
     };
   }, []);

@@ -1,6 +1,15 @@
 import React, { useEffect, useRef, useCallback } from 'react';
 import { NIGHT_FRAMES } from './nightFramesData';
 import { soundEngine } from './SoundEngine';
+import {
+  buildPriorityKeyframes,
+  drawCanvasFrameWithFallback,
+  getOptimalConcurrency,
+  isSaveDataEnabled,
+  onGenesisSequenceComplete,
+  runSlidingFramePool,
+  setImageFetchPriority,
+} from '../utils/frameLoader';
 
 const TOTAL_FRAMES = NIGHT_FRAMES.length; // 93 frames (000 to 092)
 const FRAME_BASE_PATH = '/night img/';
@@ -18,53 +27,12 @@ export const UnbreakableCinematicExperience: React.FC = () => {
   const lastScrollTimeRef = useRef<number>(0);
   const lastScrollYRef = useRef<number>(0);
 
-  const renderImageToCanvas = (
-    canvas: HTMLCanvasElement,
-    ctx: CanvasRenderingContext2D,
-    img: HTMLImageElement
-  ) => {
-    const targetW = img.naturalWidth || 800;
-    const targetH = img.naturalHeight || 450;
-
-    if (canvas.width !== targetW || canvas.height !== targetH) {
-      canvas.width = targetW;
-      canvas.height = targetH;
-    }
-
-    ctx.drawImage(img, 0, 0, targetW, targetH);
-  };
-
   // Draw specific frame to canvas with nearest-frame neighbor fallback
   const drawFrame = useCallback((frameIndex: number) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx) return;
-
-    const img = imagesRef.current[frameIndex];
-    if (!img || !img.complete || img.naturalWidth === 0) {
-      let fallbackImg: HTMLImageElement | null = null;
-      for (let offset = 1; offset < TOTAL_FRAMES; offset++) {
-        const prevImg = frameIndex - offset >= 0 ? imagesRef.current[frameIndex - offset] : null;
-        if (prevImg && prevImg.complete && prevImg.naturalWidth > 0) {
-          fallbackImg = prevImg;
-          break;
-        }
-        const nextImg = frameIndex + offset < TOTAL_FRAMES ? imagesRef.current[frameIndex + offset] : null;
-        if (nextImg && nextImg.complete && nextImg.naturalWidth > 0) {
-          fallbackImg = nextImg;
-          break;
-        }
-      }
-      if (!fallbackImg) return;
-      renderImageToCanvas(canvas, ctx, fallbackImg);
-      return;
-    }
-
-    renderImageToCanvas(canvas, ctx, img);
+    drawCanvasFrameWithFallback(canvasRef.current, imagesRef.current, frameIndex, 800, 450);
   }, []);
 
-  // Lazy progressive preloading (frame 0 immediate; remaining 92 night frames stream cleanly when nearing section)
+  // Coordinated progressive preload: waits for Genesis completion (off saveData) or approaching section
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -72,7 +40,10 @@ export const UnbreakableCinematicExperience: React.FC = () => {
     let isCancelled = false;
     let hasStartedFullPreload = false;
 
-    const loadImage = (index: number): Promise<HTMLImageElement | null> => {
+    const loadImage = (
+      index: number,
+      priority: 'high' | 'low' | 'auto' = 'auto'
+    ): Promise<HTMLImageElement | null> => {
       if (index < 0 || index >= TOTAL_FRAMES) return Promise.resolve(null);
       if (imagesRef.current[index]) return Promise.resolve(imagesRef.current[index]);
       const existing = inFlightRef.current.get(index);
@@ -81,6 +52,7 @@ export const UnbreakableCinematicExperience: React.FC = () => {
       const promise = new Promise<HTMLImageElement | null>((resolve) => {
         const img = new Image();
         img.decoding = 'async';
+        setImageFetchPriority(img, priority);
         let settled = false;
 
         const done = (result: HTMLImageElement | null) => {
@@ -99,8 +71,8 @@ export const UnbreakableCinematicExperience: React.FC = () => {
           const finalize = () => {
             if (!isCancelled) {
               imagesRef.current[index] = img;
-              if (index === 0) {
-                drawFrame(0);
+              if (index === 0 || Math.abs(index - Math.round(currentFrameRef.current)) <= 1) {
+                drawFrame(Math.round(currentFrameRef.current));
               }
             }
             done(img);
@@ -123,41 +95,58 @@ export const UnbreakableCinematicExperience: React.FC = () => {
       if (hasStartedFullPreload) return;
       hasStartedFullPreload = true;
 
-      const keyframes = [1, 2, 3, 5, 10, 20, 35, 50, 65, 80, TOTAL_FRAMES - 1];
-      await Promise.all(keyframes.map(loadImage));
+      const concurrency = getOptimalConcurrency('background');
+      const keyframes = buildPriorityKeyframes(TOTAL_FRAMES, 10, 3);
+      await runSlidingFramePool(
+        keyframes,
+        concurrency,
+        (idx) => loadImage(idx, 'high'),
+        {
+          isCancelled: () => isCancelled,
+          isAlreadySettled: (idx) => Boolean(imagesRef.current[idx]),
+          respectScrollPacing: true,
+        }
+      );
 
       const remaining: number[] = [];
       for (let i = 0; i < TOTAL_FRAMES; i++) {
         if (!imagesRef.current[i]) remaining.push(i);
       }
 
-      const BATCH_SIZE = 3;
-      for (let i = 0; i < remaining.length; i += BATCH_SIZE) {
-        if (isCancelled) break;
-        const chunk = remaining.slice(i, i + BATCH_SIZE);
-        await Promise.all(chunk.map(loadImage));
-        if (!isCancelled) {
-          await new Promise((r) => setTimeout(r, 28));
+      await runSlidingFramePool(
+        remaining,
+        concurrency,
+        (idx) => loadImage(idx, 'auto'),
+        {
+          getTargetIndex: () => Math.round(targetFrameRef.current),
+          isCancelled: () => isCancelled,
+          isAlreadySettled: (idx) => Boolean(imagesRef.current[idx]),
+          respectScrollPacing: true,
         }
-      }
+      );
     };
 
-    // Load anchor frame 0 immediately so canvas is never blank
-    loadImage(0);
+    const unsubGenesis = !isSaveDataEnabled()
+      ? onGenesisSequenceComplete(() => {
+          if (!isCancelled) startFullSequence();
+        })
+      : () => {};
 
     const preloadObs = new IntersectionObserver(
       ([entry]) => {
         if (entry.isIntersecting) {
+          loadImage(0, 'high');
           startFullSequence();
           preloadObs.disconnect();
         }
       },
-      { rootMargin: '1200px 0px' }
+      { rootMargin: '2200px 0px' }
     );
     preloadObs.observe(container);
 
     return () => {
       isCancelled = true;
+      unsubGenesis();
       preloadObs.disconnect();
     };
   }, [drawFrame]);

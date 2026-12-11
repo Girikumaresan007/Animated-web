@@ -183,9 +183,8 @@ export const ModernBikePreloader: React.FC<ModernBikePreloaderProps> = ({
       initial={{ opacity: 1 }}
       exit={{
         opacity: 0,
-        scale: 1.05,
-        filter: 'blur(16px)',
-        transition: { duration: 0.85, ease: [0.16, 1, 0.3, 1] },
+        scale: 1.035,
+        transition: { duration: 0.65, ease: [0.16, 1, 0.3, 1] },
       }}
       onClick={handleSkip}
       className="modern-bike-preloader"
