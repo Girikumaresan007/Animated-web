@@ -1,0 +1,12 @@
+@import './styles/theme.css';
+
+/* Full bleed reset for root container */
+#root {
+  width: 100%;
+  min-height: 100vh;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background-color: var(--bg);
+  position: relative;
+}

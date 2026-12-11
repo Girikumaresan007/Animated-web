@@ -1,0 +1,13 @@
+/* App-level container */
+.vanta-experience {
+  position: relative;
+  width: 100%;
+  min-height: 100vh;
+  background-color: #050505;
+  color: #f1f1f1;
+}
+
+main {
+  width: 100%;
+  position: relative;
+}

@@ -1,0 +1,441 @@
+/* ==========================================================================
+   VANTA-INSPIRED CINEMATIC MOTORCYCLE DESIGN SYSTEM
+   Brand: YAMAHA MT-15 // DARK SIDE OF JAPAN
+   ========================================================================== */
+
+:root {
+  --bg: #050505;
+  --bg-secondary: #0a0a0a;
+  --surface: #111111;
+  --surface-elevated: #181818;
+  --surface-border: rgba(255, 255, 255, 0.09);
+  --surface-border-subtle: rgba(255, 255, 255, 0.04);
+  --surface-border-active: rgba(255, 255, 255, 0.25);
+  
+  --text-primary: #f1f1f1;
+  --text-secondary: #888888;
+  --text-muted: #555555;
+  --text-faint: #333333;
+  
+  --accent-orange: #ff5a1f;
+  --accent-orange-glow: rgba(255, 90, 31, 0.35);
+  --accent-orange-dim: rgba(255, 90, 31, 0.15);
+
+  --font-display: 'Bebas Neue', 'Impact', -apple-system, sans-serif;
+  --font-editorial: 'Playfair Display', Georgia, serif;
+  --font-script: 'Alex Brush', 'Italianno', cursive;
+  --font-mono: 'JetBrains Mono', 'SF Mono', Consolas, monospace;
+  --font-body: 'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+
+  --ease-cinematic: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  background-color: var(--bg);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* Lenis Smooth Scroll System */
+html.lenis, html.lenis body {
+  height: auto;
+}
+
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+
+.lenis.lenis-smooth [data-lenis-prevent] {
+  overscroll-behavior: contain;
+}
+
+.lenis.lenis-stopped {
+  overflow: hidden;
+}
+
+.lenis.lenis-smooth iframe {
+  pointer-events: none;
+}
+
+body {
+  background-color: var(--bg);
+  color: var(--text-primary);
+  min-height: 100vh;
+  position: relative;
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 5px;
+}
+::-webkit-scrollbar-track {
+  background: #050505;
+}
+::-webkit-scrollbar-thumb {
+  background: #222222;
+  border-radius: 2px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #444444;
+}
+
+::selection {
+  background: var(--accent-orange);
+  color: #000;
+}
+
+/* Studio Overhead Ambient Light Bars (Signature Vanta element) */
+.ambient-light-bars {
+  position: absolute;
+  top: 5vh;
+  left: 50%;
+  transform: translate3d(-50%, 0, 0);
+  will-change: transform, opacity;
+  width: 70vw;
+  max-width: 900px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.85), transparent);
+  box-shadow: 
+    0 0 25px 2px rgba(255, 255, 255, 0.45),
+    0 0 80px 10px rgba(255, 255, 255, 0.15);
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0.65;
+}
+
+.ambient-light-bars::after {
+  content: '';
+  position: absolute;
+  top: 40px;
+  left: 0;
+  width: 100%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.85), transparent);
+  box-shadow: 
+    0 0 25px 2px rgba(255, 255, 255, 0.45),
+    0 0 80px 10px rgba(255, 255, 255, 0.15);
+  opacity: 0.55;
+}
+
+/* Subtle laser / horizon grid lines */
+.studio-lines-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: 
+    linear-gradient(to right, rgba(255, 255, 255, 0.02) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
+  background-size: 8vw 8vw;
+  mask-image: radial-gradient(ellipse at center, rgba(0,0,0,0.8) 0%, rgba(0,0,0,0) 75%);
+  z-index: 1;
+}
+
+/* Diagonal laser lines like the Vanta backdrop */
+.studio-lasers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 1;
+  opacity: 0.25;
+}
+
+.studio-lasers::before {
+  content: '';
+  position: absolute;
+  top: -20%;
+  left: -20%;
+  width: 140%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35) 40%, rgba(255, 255, 255, 0.35) 60%, transparent);
+  transform: rotate(-12deg);
+}
+
+.studio-lasers::after {
+  content: '';
+  position: absolute;
+  top: 15%;
+  right: -20%;
+  width: 140%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.3) 40%, rgba(255, 255, 255, 0.3) 60%, transparent);
+  transform: rotate(8deg);
+}
+
+/* Typography Utility Classes */
+.font-display {
+  font-family: var(--font-display);
+  text-transform: uppercase;
+  letter-spacing: -0.01em;
+}
+
+.font-editorial {
+  font-family: var(--font-editorial);
+  font-style: italic;
+  font-weight: 400;
+}
+
+.font-mono {
+  font-family: var(--font-mono);
+  letter-spacing: 0.08em;
+}
+
+.micro-label {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.micro-label-bright {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+}
+
+/* Buttons */
+.btn-vanta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.55rem 1.4rem;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: all 0.35s var(--ease-cinematic);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.btn-vanta:hover {
+  background: #ffffff;
+  color: #000000;
+  border-color: #ffffff;
+  box-shadow: 0 0 20px rgba(255, 255, 255, 0.35);
+  transform: translateY(-1px);
+}
+
+.btn-vanta-orange {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.65rem 1.75rem;
+  border-radius: 9999px;
+  border: 1px solid var(--accent-orange);
+  background: var(--accent-orange);
+  color: #000000;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: all 0.35s var(--ease-cinematic);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.btn-vanta-orange:hover {
+  background: #ff723f;
+  border-color: #ff723f;
+  box-shadow: 0 0 25px rgba(255, 90, 31, 0.5);
+  transform: translateY(-2px);
+}
+
+.btn-pill-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.9rem;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(10, 10, 10, 0.8);
+  backdrop-filter: blur(8px);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: all 0.25s ease;
+}
+
+.btn-pill-toggle:hover {
+  border-color: rgba(255, 255, 255, 0.4);
+  color: var(--text-primary);
+}
+
+.btn-pill-toggle.active {
+  border-color: var(--accent-orange);
+  color: #ffffff;
+  background: rgba(255, 90, 31, 0.12);
+}
+
+/* Pulse animation for HUD status dots */
+@keyframes pulse-dot {
+  0% { transform: scale(0.9); opacity: 0.6; }
+  50% { transform: scale(1.2); opacity: 1; }
+  100% { transform: scale(0.9); opacity: 0.6; }
+}
+
+.dot-record {
+  width: 6px;
+  height: 6px;
+  background-color: var(--accent-orange);
+  border-radius: 50%;
+  display: inline-block;
+  animation: pulse-dot 1.8s infinite ease-in-out;
+  box-shadow: 0 0 8px var(--accent-orange);
+}
+
+/* Audio waveform indicator */
+.audio-waves {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 10px;
+}
+
+.audio-waves span {
+  display: block;
+  width: 2px;
+  background-color: currentColor;
+  border-radius: 1px;
+  transition: height 0.2s ease;
+}
+
+.audio-waves.playing span:nth-child(1) { animation: wave 0.8s infinite ease-in-out 0.1s; }
+.audio-waves.playing span:nth-child(2) { animation: wave 0.8s infinite ease-in-out 0.3s; }
+.audio-waves.playing span:nth-child(3) { animation: wave 0.8s infinite ease-in-out 0.2s; }
+.audio-waves.playing span:nth-child(4) { animation: wave 0.8s infinite ease-in-out 0.4s; }
+
+@keyframes wave {
+  0%, 100% { height: 3px; }
+  50% { height: 10px; }
+}
+
+/* Rotated Vertical Labels */
+.vertical-label-left {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  position: absolute;
+  left: 2rem;
+  top: 50%;
+  transform: translateY(-50%) rotate(180deg);
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  pointer-events: none;
+  z-index: 10;
+  user-select: none;
+}
+
+.vertical-label-right {
+  writing-mode: vertical-rl;
+  position: absolute;
+  right: 2rem;
+  top: 50%;
+  transform: translateY(-50%);
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  letter-spacing: 0.25em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  pointer-events: none;
+  z-index: 10;
+  user-select: none;
+}
+
+/* Floating Hotspot Markers */
+.hotspot-node {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 25;
+  transition: all 0.3s ease;
+}
+
+.hotspot-node::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  background-color: #ffffff;
+  border-radius: 50%;
+  transition: all 0.3s ease;
+}
+
+.hotspot-node::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  border: 1px dashed rgba(255, 90, 31, 0.6);
+  opacity: 0;
+  animation: rotate-dashed 8s linear infinite;
+  transition: opacity 0.3s ease;
+}
+
+.hotspot-node:hover {
+  border-color: var(--accent-orange);
+  transform: scale(1.15);
+}
+
+.hotspot-node:hover::before {
+  background-color: var(--accent-orange);
+  box-shadow: 0 0 10px var(--accent-orange);
+}
+
+.hotspot-node:hover::after {
+  opacity: 1;
+}
+
+@keyframes rotate-dashed {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@media (max-width: 768px) {
+  .vertical-label-left,
+  .vertical-label-right {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot-record,
+  .audio-waves.playing span,
+  .hotspot-node::after {
+    animation: none !important;
+  }
+}
+
